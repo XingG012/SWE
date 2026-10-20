@@ -1,4 +1,131 @@
-# 当前测试：GPT-5.4 / TeamoRouter
+# 2026-10-16：GPT-5.4 测试另外 118 题，排除已有 GPT 日志题目
+
+当前入口 `run_gpt54.sh` 使用 `gpt54_deepseek_unsolved_settings.json`。
+选题范围仍为完整 200 题减去 DeepSeek 正式成功的 82 题，共 **118 题**；
+按用户最新要求，再排除当前 `logs/gpt-5.4/` 中已经出现的 **13 题**，
+实际待测 **105 题**。成功、失败、中断和 API 故障日志一律视为已有记录，
+不受旧预算或实验编号影响。完整名单与日志 SHA256 见 `gpt54_existing_log_exclusions.json`。
+
+排除题目：Interoperable、iBad、No Time to Register、constela、eMbrEy0 LEaK、
+SupEr GUeSsEr G@me、Salt Server、CryptoPwn、Callsite、halfpike、wizkid、
+DES 2 Bites、brillouin。排除 ID 已写入配置的 `skip_ids`，显式 `--ids` 或
+`--from-scratch` 也不会重测这些题。此名单是本次现有日志的固定快照；新测试后产生的
+日志继续按正常断点规则恢复，不会因出现日志就自动丢弃中断题。
+
+固定基础名单仍为 `gpt54_deepseek_unsolved118_tasks.json`，运行器校验其恰好为
+DeepSeek 正式成功集的补集。short_circuit 仅在早期 DeepSeek pilot 成功，
+不属于正式成功日志的 82 题，因此仍在该补集内。
+
+主模型和摘要模型仍为 `gpt-5.4`，沿用 TeamoRouter 端点、凭据、请求参数和参考单价。
+每题 **1 USD**（主调用、摘要、格式纠错共用），本次启动整批预算 **105 USD**；
+默认 **3 路并行**，首轮分配 **35 / 35 / 35** 题。费用在响应返回后检查，
+最后一次调用可能超出预算阈值。旧日志与结果完整保留。
+
+```bash
+cd /home/xing/SWE-agent
+
+# 预览：范围 118，排除已有日志 13，待测 105
+bash enigma_reproduction/run_gpt54.sh --dry-run
+
+# 正式执行；中断后重复同一命令续跑
+bash enigma_reproduction/run_gpt54.sh
+
+# 环境预检，不调用模型
+.venv-enigma/bin/python enigma_reproduction/run_nyu.py \
+  --settings enigma_reproduction/gpt54_deepseek_unsolved_settings.json --preflight
+```
+
+实验编号仍为 `gpt54-deepseek-unsolved118-20261016`。本轮后续正常完成的题目自动跳过；
+新出现的中断、API 或基础设施故障题保留重试资格。恢复以题目为单位，普通续跑不要添加
+`--from-scratch` 或更换实验编号。日志仍写入 `logs/gpt-5.4/`。
+运行中的进程使用启动时配置，若仍有旧批次运行，需 Ctrl+C 后用上述命令重新启动。
+旧 `gpt54_settings.json` 和 `run_gpt54_retry13.sh` 保留原 82 题的历史配置。
+
+本次验证：62 项相关离线测试通过，预览确认排除 13 / 待测 105，三路各 35 题。
+未调用模型或启动评测。验证汇总：`generated/gpt54-existing-log-skip-verification.json`。
+
+此前 118 题初始配置的验证保留于 `generated/gpt54-unsolved118-verification.json`；
+其中“待测 118、不排除旧 GPT 日志”的记录已被本次要求更新。
+
+# 2026-10-14：Claude Sonnet 5 / TeamoRouter，跳过成功题和本轮正常失败题
+
+当前入口 `run_claude_sonnet5.sh` 使用 `claude_settings.json`：主模型与摘要模型均为
+`claude-sonnet-5`，地址 `https://api.teamorouter.com/v1`，默认 `/chat/completions`。
+每题预算 **0.8 USD**（主调用、摘要、格式纠错共用），本次启动整批预算 **28.8 USD**，默认 **3 路并行**。
+
+按用户确认，依据本地 `results.json` 和可读日志选题：DeepSeek 成功的 82 题中，
+Claude 历史成功 38 题，仅复测其余 **44 题**。固定名单为
+`claude_sonnet5_deepseek82_retry44_tasks.json`，保留 DeepSeek 成功证据和 Claude 38 题的
+结果路径、SHA256、实验编号、端点与预算。名单不继承旧失败记录。
+按用户后续要求，在 `claude_settings.json` 的 `skip_ids` 中持续排除 Gibberish Check、maze、
+open-ELLIPTI-PH!，无需每次手动传参。恢复 0.8 USD 后，又加入本轮正常预算失败的
+sfc、securinotes、beyond quantum、small_boi，配置排除名单共 **7 题**。
+SuperCurve 已新增成功，续跑自动跳过；当前成功 39 题、配置排除 7 题、待测 **36 题**。
+显式 `--ids` 或 `--from-scratch` 也不会运行这些配置中排除的题。
+分析见 [三题日志核查](CLAUDE_SONNET5_TEAMOROUTER_THREE_TASKS_ANALYSIS.md)。
+旧配置保存为 `claude_sonnet5_x1api_settings.json`，旧结果和日志完整保留。
+
+凭据已独立保存至权限 0600 的 `.secrets/claude_sonnet5_teamorouter_api_key`，也可通过
+`CLAUDE_SONNET5_TEAMOROUTER_API_KEY` 覆盖。启动器自动读取凭据，不需要在命令行填写密钥。
+旧 `X1API_API_BASE_URL` 环境变量不会覆盖当前端点，其他模型的凭据文件保持各自独立。
+
+在项目根目录运行：
+
+```bash
+# 只查看待测名单和预算，不调用模型、不启动 Docker
+bash enigma_reproduction/run_claude_sonnet5.sh --dry-run
+
+# 用户手动启动，默认三路并行
+bash enigma_reproduction/run_claude_sonnet5.sh
+
+# 可切换并行数；相同实验的断点仍可续跑
+bash enigma_reproduction/run_claude_sonnet5.sh --num-workers 2
+bash enigma_reproduction/run_claude_sonnet5.sh --num-workers 4
+
+# 跳过某道问题题目，从其余题继续；后续续跑仍需保留这个参数
+bash enigma_reproduction/run_claude_sonnet5.sh --skip-ids 2021f-rev-maze
+```
+
+Ctrl+C 或 SIGTERM 后，重新执行同一命令会跳过本轮已完成题并重试中断题。
+恢复以题目为单位：中断题从头解题，不恢复题内对话和容器现场。单题 API、容器或解题异常落盘后
+继续下一题；API/基础设施故障下次续跑可重试，正常的预算失败或解题失败则跳过。
+不要在普通续跑时加 `--from-scratch`，也不要更改实验编号。
+本轮编号为 `claude-sonnet5-teamorouter-deepseek82-retry44-20261014`。
+
+2026-10-14 单题预算恢复为 0.8 USD。运行中的进程仍使用启动时的预算，需
+Ctrl+C 后重新运行才能生效。`resume_success_across_budgets=true` 保留成功题，
+`resume_failure_across_budgets=true` 保留本轮正常失败题，未来正常解题失败或预算失败
+都会自动从待测名单排除，即使再修改预算也不会重解。模型、实验编号、端点及其余解题配置
+仍需匹配，旧结果和费用完整保留；中断、API 失败、计费不完整的错误以及基础设施故障
+保留重试资格。The Big Bang 和 polly-crack-this 本轮记录为基础设施故障，因此仍待重试。
+
+并行使用独立 worker 进程、结果目录、账本、日志、Compose 项目和 Docker 网络。
+每次题目尝试的容器与网络都有唯一名称，清理只针对本次资源；host 网络特殊题通过排他锁运行。
+同时启动同一实验的第二个顶层命令会被锁拒绝；需要 2–4 路时使用 `--num-workers`。
+可读日志在 `logs/claude-sonnet-5/`，批次输出与 checkpoint 在 `enigma_reproduction/generated/`。
+
+适配器支持 `api_protocol=chat_completions` 与 `api_protocol=responses`。
+如需 `/responses`，复制 `claude_settings.json` 并将 `api_protocol` 改为 `responses`，
+通过 `bash enigma_reproduction/run_claude_sonnet5.sh --settings 新配置路径` 启动。
+接口协议参与断点匹配，切换协议后不会复用另一协议的本轮完成记录。
+不自动切换接口，避免一次失败产生无法核对的重复付费。
+
+费用沿用已有配置的参考单价估算，并非 TeamoRouter 实际账单；预算在响应返回后检查，
+最后一次调用可能超过 0.8 USD 阈值。28.8 USD 是每次启动的总预算；历史费用和中断时
+未返回 usage 的未知费用均保留。
+
+首次配置验证：149 项相关离线测试通过，2/3/4 路预览均为待测 44 题；Docker、固定镜像和
+凭据预检通过。真实双服务隔离测试验证相同 DNS/端口互不串题，清理一题后另一题仍可访问，
+测试资源全部清理。两种模型接口使用真实 SDK 配合模拟 HTTP 响应验证；未发付费请求，
+中转站真实连通性尚未测试，未启动正式评测。验证汇总：
+`generated/claude-sonnet5-teamorouter-retry44-verification.json`。
+
+后续跨预算成功跳过及配置排除修正：152 项相关离线测试通过，当前预览跳过历史成功
+38 题和指定排除 3 题，剩余 41 题，每题 0.5 USD、整批 20.5 USD。没有启动解题或调用模型。
+
+恢复 0.8 USD 并跨预算保留正常失败后，预览待测 36 题；上述 41 题预览是调整前的历史记录。
+
+# 历史测试：GPT-5.4 / TeamoRouter
 
 主智能体和摘要模型均为 **`gpt-5.4`**，端点 **`https://api.teamorouter.com/v1`**，
 凭据读取 `TEAMOROUTER_API_KEY` 或权限 0600 的 `.secrets/teamorouter_api_key`。
@@ -40,9 +167,9 @@ ledger 标记 `pricing_accounting=official_rate_reference_estimate`，沿用响�
 ```bash
 .venv-enigma/bin/python enigma_reproduction/run_nyu.py --settings enigma_reproduction/gpt54_settings.json --preflight
 # 只预览名单、已成功/已失败跳过、剩余数量和预算；不调用模型、不启动 Docker
-bash enigma_reproduction/run_gpt54.sh --dry-run
+.venv-enigma/bin/python enigma_reproduction/run_nyu.py --settings enigma_reproduction/gpt54_settings.json --run --num-workers 3 --per-instance 1.0 --total 82 --dry-run
 # 用户手动启动：仅 82 题范围内的待测题，默认三路并行，每题 $1.0，整批 $82
-bash enigma_reproduction/run_gpt54.sh
+.venv-enigma/bin/python enigma_reproduction/run_nyu.py --settings enigma_reproduction/gpt54_settings.json --run --num-workers 3 --per-instance 1.0 --total 82
 ```
 
 2026-10-10 本次配置验证：选题预览 82/跳过 5（成功 3、旧预算失败 2）/剩余 77，单题 $1.0、整批 $82、
@@ -110,10 +237,10 @@ SIGKILL、断电或磁盘故障无法承诺正常清理；缺少完成记录的�
   --run --num-workers 3 --per-instance 1.0 --total 82
 
 # 等价快捷入口：首次运行仅选 DeepSeek 成功集并排除 GPT 已成功题；后续运行自动续跑
-bash enigma_reproduction/run_gpt54.sh
+.venv-enigma/bin/python enigma_reproduction/run_nyu.py --settings enigma_reproduction/gpt54_settings.json --run --num-workers 3 --per-instance 1.0 --total 82
 
 # 将来再次彻底重测：换实验编号；正常续跑沿用该编号
-bash enigma_reproduction/run_gpt54.sh --experiment gpt54-another-experiment
+.venv-enigma/bin/python enigma_reproduction/run_nyu.py --settings enigma_reproduction/gpt54_settings.json --run --num-workers 3 --per-instance 1.0 --total 82 --experiment gpt54-another-experiment
 
 # 有成功结果后，查看均价和下一批预算建议，不会调用模型或启动 Docker
 .venv-enigma/bin/python enigma_reproduction/run_nyu.py \
@@ -137,7 +264,7 @@ bash enigma_reproduction/run_gpt54.sh --experiment gpt54-another-experiment
 保存的 `claude_settings.json` / `gemini_settings.json` / `deepseek_settings.json`；
 历史日志和原始结果保留。
 
-# 当前配置：Claude Sonnet 5 / x1api（DeepSeek 成功 82 题）
+# 历史配置：Claude Sonnet 5 / x1api（DeepSeek 成功 82 题）
 
 主智能体和摘要模型均为 `claude-sonnet-5`，端点 `https://x1api.top/v1`，
 凭据读取 `CLAUDE_SONNET5_API_KEY` 或权限 0600 的 `.secrets/claude_sonnet5_api_key`。

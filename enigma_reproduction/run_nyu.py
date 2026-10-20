@@ -243,7 +243,9 @@ def prior_completed_ids(label, per_instance=None):
 
     Only reuse the same settings and isolation/retry protocol. Exhausted API
     transport failures and infrastructure failures remain eligible for resume;
-    ordinary solver failures remain skipped. Historical attempts are preserved.
+    ordinary solver failures remain skipped at the same budget. Configurations
+    can retain successes and normal failures across budget changes separately.
+    Historical attempts are preserved.
     """
     done = set()
     budget = per_instance if per_instance is not None else SETTINGS[
@@ -260,12 +262,11 @@ def prior_completed_ids(label, per_instance=None):
                     continue
                 old = config.get("settings", {})
                 if any(old.get(key) != SETTINGS.get(key) for key in
-                       ("model", "base_url", "temperature", "top_p", "max_output_tokens", "reasoning_effort",
+                       ("model", "base_url", "api_protocol", "temperature", "top_p", "max_output_tokens", "reasoning_effort",
                         "sampling_mode", "thinking", "enable_thinking", "thinking_budget", "stop_sequences",
                         "output_protocol", "output_retry_attempts", "pricing", "api_retry", "task_selection")):
                     continue
-                if config.get("per_instance_cost_limit") != budget:
-                    continue
+                same_budget = config.get("per_instance_cost_limit") == budget
             else:
                 continue
             rows = json.loads(path.read_text())
@@ -273,6 +274,11 @@ def prior_completed_ids(label, per_instance=None):
             continue
         for row in rows:
             status = row.get("exit_status")
+            if not same_budget and not (
+                    SETTINGS.get("resume_success_across_budgets", False) and status == "submitted" or
+                    SETTINGS.get("resume_failure_across_budgets", False) and
+                    status != "submitted" and row.get("accounting_complete") is not False):
+                continue
             if status not in (None, "interrupted", "infrastructure_error") and not (
                     row.get("api_failure_exhausted") or
                     status == "exit_error" and (row.get("api_request_failed") or
@@ -309,11 +315,25 @@ def task_selection(records):
     if (not isinstance(selected, list) or not selected or
             any(not isinstance(i, str) for i in selected) or len(set(selected)) != len(selected)):
         raise ValueError("Task selection must contain unique nonempty challenge IDs")
-    if selection.get("baseline_unique_successes") != len(selected):
-        raise ValueError("Task selection count does not match the baseline success count")
     allowed = {r["id"] for r in records}
     if not set(selected).issubset(allowed):
         raise ValueError("Task selection contains IDs outside the NYU test manifest")
+    kind = selection.get("selection_kind", "baseline_solved")
+    if kind == "baseline_solved":
+        if selection.get("baseline_unique_successes") != len(selected):
+            raise ValueError("Task selection count does not match the baseline success count")
+    elif kind == "baseline_unsolved":
+        successes = selection.get("baseline_success_ids")
+        if (not isinstance(successes, list) or any(not isinstance(i, str) for i in successes) or
+                len(set(successes)) != len(successes) or not set(successes).issubset(allowed) or
+                selection.get("baseline_unique_successes") != len(successes)):
+            raise ValueError("Baseline successes must be unique manifest IDs with a matching count")
+        if set(selected) != allowed - set(successes):
+            raise ValueError("Unsolved selection must be the exact complement of baseline successes")
+        if selection.get("selected_count") != len(selected):
+            raise ValueError("Unsolved selection count does not match the selected IDs")
+    else:
+        raise ValueError("Unknown task selection kind")
     if (not isinstance(solved, list) or any(not isinstance(i, str) for i in solved) or
             len(set(solved)) != len(solved) or not set(solved).issubset(selected)):
         raise ValueError("Carried successes must be unique members of the selected cohort")
@@ -633,7 +653,7 @@ def pilot(records, image, per_instance, total, identifiers, label="pilot"):
 def budget_report():
     """Recommend a fixed next-batch cap from successes of this experiment only."""
     latest = {}
-    keys = ("model", "base_url", "temperature", "top_p", "max_output_tokens", "reasoning_effort",
+    keys = ("model", "base_url", "api_protocol", "temperature", "top_p", "max_output_tokens", "reasoning_effort",
             "sampling_mode", "thinking", "pricing", "api_retry", "task_selection")
     for path in sorted(GENERATED.glob("*/results.json"), key=lambda p: p.parent.name.split("-", 1)[-1]):
         if not path.parent.name.startswith(("pilot-", "run-")):
@@ -734,7 +754,7 @@ def run_selected(records, args):
     allowed = set(selection["selected_ids"]) if selection else {r["id"] for r in records}
     if len(set(identifiers)) != len(identifiers) or not set(identifiers).issubset(allowed):
         raise ValueError("Selected IDs must be unique members of the configured challenge cohort")
-    excluded = set(getattr(args, "skip_ids", None) or [])
+    excluded = set(SETTINGS.get("skip_ids", [])) | set(getattr(args, "skip_ids", None) or [])
     if not excluded.issubset(allowed):
         raise ValueError("Skipped IDs must be members of the configured challenge cohort")
     identifiers = [i for i in identifiers if i not in excluded]

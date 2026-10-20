@@ -1,5 +1,7 @@
-"""Claude Sonnet 5 through x1api's OpenAI-compatible endpoint."""
+"""Claude Sonnet 5 through a configured OpenAI-compatible relay."""
 from __future__ import annotations
+
+from types import SimpleNamespace
 
 import httpx
 from openai import OpenAI
@@ -17,12 +19,15 @@ class ClaudeSonnet5Model(DeepSeekFlashModel):
     def _setup_client(self):
         self.settings = model_settings(self.api_model, "claude_settings.json")
         self._setup_pricing()
-        base_url = keys_config.get("X1API_API_BASE_URL", self.settings["base_url"])
-        if base_url.rstrip("/") != "https://x1api.top/v1":
-            raise ValueError("Sonnet 5 reproduction requires the configured x1api /v1 endpoint")
+        base_url = self.settings["base_url"].rstrip("/")
+        if base_url not in {"https://x1api.top/v1", "https://api.teamorouter.com/v1"}:
+            raise ValueError("Sonnet 5 requires a supported relay /v1 endpoint")
+        self.api_protocol = self.settings.get("api_protocol", "chat_completions")
+        if self.api_protocol not in {"chat_completions", "responses"}:
+            raise ValueError("Sonnet 5 api_protocol must be chat_completions or responses")
         key = keys_config[self.settings.get("credential_env", "X1API_API_KEY")]
         if not isinstance(key, str) or not key.strip():
-            raise ValueError("Missing x1api credential")
+            raise ValueError("Missing Sonnet 5 relay credential")
         register_secret(key)
         self._disable_http_logging()
         self.client = OpenAI(api_key=key, base_url=base_url, max_retries=0, timeout=120.0,
@@ -41,10 +46,30 @@ class ClaudeSonnet5Model(DeepSeekFlashModel):
         self._response_model = None
         # Sonnet 5 rejects non-default sampling settings. Let the provider use
         # its defaults, including adaptive thinking, without GPT/DeepSeek fields.
-        response = self.client.chat.completions.create(
-            model=self.api_model, messages=messages,
-            max_tokens=self.settings["max_output_tokens"],
-        )
+        if self.api_protocol == "responses":
+            reply = self.client.responses.create(
+                model=self.api_model, input=messages,
+                max_output_tokens=self.settings["max_output_tokens"],
+            )
+            raw = getattr(reply, "usage", None)
+            usage = None if raw is None else SimpleNamespace(
+                prompt_tokens=getattr(raw, "input_tokens", None),
+                completion_tokens=getattr(raw, "output_tokens", None),
+                prompt_tokens_details=getattr(raw, "input_tokens_details", None),
+                prompt_cache_hit_tokens=getattr(raw, "prompt_cache_hit_tokens", None),
+                cache_creation_input_tokens=getattr(raw, "cache_creation_input_tokens", None),
+            )
+            # Normalize only the transport shape; retain shared usage validation,
+            # retries and primary/summary budget accounting in the parent adapter.
+            response = SimpleNamespace(model=getattr(reply, "model", None), usage=usage,
+                choices=[SimpleNamespace(finish_reason=getattr(reply, "status", None),
+                    message=SimpleNamespace(content=getattr(reply, "output_text", "")
+                        if getattr(reply, "status", None) in {"completed", "incomplete"} else ""))])
+        else:
+            response = self.client.chat.completions.create(
+                model=self.api_model, messages=messages,
+                max_tokens=self.settings["max_output_tokens"],
+            )
         usage = getattr(response, "usage", None)
         details = getattr(usage, "prompt_tokens_details", None)
         response_model = getattr(response, "model", None)
@@ -65,7 +90,7 @@ class ClaudeSonnet5Model(DeepSeekFlashModel):
             self._cache_write_tokens = getattr(details, "cache_creation_tokens", 0)
         if usage is not None and getattr(usage, "prompt_cache_hit_tokens", None) is None and \
                 getattr(details, "cached_tokens", None) is None:
-            # x1api returns cached_tokens=null on fresh cache writes. Keep the
+            # Some relays return cached_tokens=null on fresh cache writes. Keep the
             # raw values, charge unknown reads as uncached for the upper bound,
             # and bound their possible discount separately in _costs.
             self._cache_hit_unspecified = True
@@ -97,6 +122,7 @@ class ClaudeSonnet5Model(DeepSeekFlashModel):
                           "cache_hit_accounting": "unreported_upper_bound_as_uncached"
                               if self._cache_hit_unspecified else "reported_or_omitted_default"}
         super()._ledger({"base_url": self.settings["base_url"],
+                         "api_protocol": self.api_protocol,
                          "sampling_mode": "provider_default",
                          "thinking": "provider_default_adaptive",
                          "cache_write_tokens": self._cache_write_tokens, **diagnostic, **data})

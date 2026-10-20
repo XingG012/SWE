@@ -267,7 +267,7 @@ def test_atomic_checkpoint_preserves_last_complete_results_on_write_failure(tmp_
     assert json.loads(path.read_text()) == [{'id': 'completed'}]
 
 
-@pytest.mark.parametrize('workers', [2, 4])
+@pytest.mark.parametrize('workers', [2, 3, 4])
 def test_parallel_interrupt_stops_real_workers_and_saves_checkpoint(tmp_path, monkeypatch, workers):
     import time
     import textwrap
